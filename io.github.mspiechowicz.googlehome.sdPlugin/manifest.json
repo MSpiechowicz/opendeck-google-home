@@ -1,0 +1,25 @@
+{
+  "Name":"Google Home",
+  "Category":"Google Home",
+  "Description":"Send Google Assistant commands from a key.",
+  "Author":"frogius",
+  "Version":"0.1.0",
+  "SDKVersion":2,
+  "Icon":"icon",
+  "CategoryIcon":"icon",
+  "CodePathLin":"launch",
+  "CodePaths":{"x86_64-unknown-linux-gnu":"launch","aarch64-unknown-linux-gnu":"launch"},
+  "Software":{"MinimumVersion":"6.0"},
+  "OS":[{"Platform":"linux","MinimumVersion":"0"}],
+  "Actions":[{
+    "Name":"Control device",
+    "UUID":"io.github.mspiechowicz.googlehome.control",
+    "Icon":"control",
+    "Tooltip":"Toggle a light, switch a device on or off, or send a custom command.",
+    "Controllers":["Keypad"],
+    "DisableAutomaticStates":true,
+    "SupportedInMultiActions":true,
+    "States":[{"Image":"icon","Title":"","ShowTitle":false}],
+    "PropertyInspectorPath":"inspector.html"
+  }]
+}

@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Google Home</title>
+<style>
+:root { color-scheme:dark; font:14px/1.4 system-ui,sans-serif; background:#242629; color:#f3f4f6 }
+* { box-sizing:border-box }
+body { margin:14px 16px; max-width:680px }
+[hidden] { display:none !important }
+header { display:flex; align-items:center; gap:12px; justify-content:space-between; margin-bottom:12px }
+#auth { color:#d5d8dd; font-weight:600 }
+#auth[data-state=missing] { color:#ffcb64 }
+#auth[data-state=ready] { color:#81d8aa }
+button,input { font:inherit; color:inherit; background:#34373c; border:1px solid #5b6069; border-radius:6px }
+button { padding:5px 10px; white-space:nowrap; cursor:pointer; font-size:13px }
+button:hover,.choices label:hover { background:#44484e }
+button:disabled { opacity:.65; cursor:default }
+p { margin:0; color:#bfc4cc; font-size:13px }
+#help { margin:-5px 0 14px }
+fieldset { border:0; min-width:0; padding:0; margin:0 0 12px }
+legend,.fields label { font-size:13px; font-weight:500; color:#e1e4e9; padding:0 }
+.choices { display:grid; grid-template-columns:repeat(4,1fr); background:#191b1e; padding:3px; border-radius:8px; gap:3px; margin-top:5px }
+.choices label { position:relative; cursor:pointer; border-radius:5px }
+.choices input { position:absolute; opacity:0; width:100%; height:100%; margin:0; cursor:pointer }
+.choices span { display:block; text-align:center; padding:8px 0; border-radius:5px }
+.choices input:checked + span { background:#ffcb64; color:#201b13; font-weight:600 }
+.choices input:focus-visible + span,button:focus-visible,.fields input:focus { outline:2px solid #ffcb64; outline-offset:2px }
+.fields { display:grid; grid-template-columns:2fr 1fr; gap:12px }
+.fields label { min-width:0 }
+.fields input { display:block; width:100%; margin-top:5px; font:14px system-ui; padding:9px 10px; color:#fff }
+input::placeholder { color:#b3b8c0 }
+#custom { grid-column:1/-1 }
+footer { margin-top:14px; border-top:1px solid #42464c; padding-top:10px }
+#preview { overflow-wrap:anywhere; margin-bottom:4px }
+@media(max-width:440px) { .fields { grid-template-columns:1fr } body { margin:12px } }
+@media(max-width:320px) { .choices { grid-template-columns:1fr 1fr } header { flex-wrap:wrap } }
+#network { margin-top:12px }
+#results { display:grid; gap:4px; max-height:160px; overflow:auto; margin-top:6px }
+#results button { display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; white-space:normal; overflow-wrap:anywhere }
+#results small { color:#c6cbd2; flex-shrink:0 }
+#notice { margin-top:5px }
+details { font-size:13px; margin-top:6px; color:#d5d8dd }
+summary { cursor:pointer }
+#results p { padding:6px; overflow-wrap:anywhere; background:#34373c }
+#icons { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:5px }
+@media(max-width:365px) { #icons { grid-template-columns:repeat(4,1fr) } }
+#icons img { display:block; margin:auto }
+#icons span { padding:7px 0 }
+#icons input:checked + span { background:#463c28; box-shadow:inset 0 0 0 2px #ffcb64 }
+</style>
+<header>
+  <div id="auth" role="status">Checking Google credentials…</div>
+  <button id="check" disabled>Check again</button>
+</header>
+<p id="help" hidden>Run <code>./setup.sh</code> in the plugin repository with your Google Desktop OAuth client JSON. Then select Check again.</p>
+<fieldset id="actions" disabled>
+  <legend>Action</legend>
+  <div class="choices">
+    <label><input type="radio" name="mode" value="toggle" checked><span>Toggle</span></label>
+    <label><input type="radio" name="mode" value="on"><span>Turn on</span></label>
+    <label><input type="radio" name="mode" value="off"><span>Turn off</span></label>
+    <label><input type="radio" name="mode" value="custom"><span>Custom</span></label>
+  </div>
+</fieldset>
+<div class="fields">
+  <label>Device in Google Home<input id="device" placeholder="Desk lamp" disabled></label>
+  <label id="custom" hidden>Custom command<input id="command" placeholder="Start the living room vacuum" disabled></label>
+  <label hidden>Assistant language<input id="language" placeholder="en-US" disabled></label>
+  <label>Key label<input id="label" maxlength="11" placeholder="Optional" disabled></label>
+</div>
+<fieldset id="art" disabled style="margin-top:12px">
+  <legend>Key icon · <span id="iconName"></span></legend>
+  <div id="icons" class="choices"></div>
+</fieldset>
+<section id="network">
+  <button id="discover" disabled>Find local devices</button>
+  <p id="notice" role="status"></p>
+  <div id="results"></div>
+  <details><summary>Missing Govee or LEDVANCE lights?</summary>
+  <p>Enable LAN Control in Govee Home if available. LEDVANCE discovery depends on the model.
+  Network identifiers are informational. Enter the light or group name from Google Home for control.</p></details>
+</section>
+<footer>
+  <div id="preview"></div>
+  <p>“Sent” confirms delivery to Assistant. The light’s state is not reported.</p>
+</footer>
+<script>
+function connectElgatoStreamDeckSocket(port, uuid, register, info, actionInfo) {
+  const action = typeof actionInfo === 'string' ? JSON.parse(actionInfo) : actionInfo;
+  const settings = action.payload?.settings || {};
+  const socket = new WebSocket('ws://127.0.0.1:' + port);
+  const get = id => document.getElementById(id);
+  const send = msg => socket.send(JSON.stringify(msg));
+
+  function refresh() {
+    const mode = document.querySelector('input[name=mode]:checked');
+    const custom = mode.value === 'custom';
+    get('network').hidden = get('device').parentElement.hidden = custom;
+    get('custom').hidden = get('language').parentElement.hidden = !custom;
+    const value = get(custom ? 'command' : 'device').value.trim();
+    get('preview').hidden = !value;
+    get('preview').textContent = custom ? value : mode.nextElementSibling.textContent + ' ' + value;
+  }
+  function save(key, value) {
+    settings[key] = value;
+    refresh();
+    send({event:'setSettings',context:uuid,payload:settings});
+  }
+  let timeout, authTimer;
+  function noReply() {
+    get('auth').dataset.state = 'missing';
+    get('auth').textContent = 'Google Home plugin is not responding. Quit OpenDeck from the tray and reopen it.';
+    get('help').hidden = true;
+    get('notice').textContent = '';
+    get('discover').disabled = false;
+  }
+  function showDevices(payload) {
+    clearTimeout(timeout);
+    get('discover').disabled = false;
+    const devices = payload.devices || [];
+    get('notice').textContent = payload.error ? 'Discovery failed. Check the plugin installation and network.' :
+      devices.length ? 'Select a matching name or enter the Google Home name manually.' :
+      'No compatible devices found. Enter the Google Home name manually.';
+    get('results').replaceChildren();
+    for (const device of devices) {
+      if (device.hint) {
+        const row = document.createElement('p');
+        row.textContent = device.source + ' · ' + device.name + ' — enter Google Home name manually';
+        get('results').append(row);
+        continue;
+      }
+      const button = document.createElement('button');
+      const source = document.createElement('small');
+      source.textContent = device.source;
+      button.append(device.name, source);
+      button.onclick = () => {
+        get('device').value = device.name;
+        save('device', device.name);
+        get('results').replaceChildren();
+        get('notice').textContent = 'Check the name against Google Home before pressing the key.';
+        get('device').focus();
+      };
+      get('results').append(button);
+    }
+  }
+  socket.onmessage = event => {
+    const {payload} = JSON.parse(event.data);
+    if (payload?.type === 'devices') return showDevices(payload);
+    if (payload?.type !== 'authStatus') return;
+    clearTimeout(authTimer);
+    get('auth').dataset.state = payload.configured ? 'ready' : 'missing';
+    get('auth').textContent = payload.configured ? 'Google credentials found' : 'Google sign-in required';
+    get('help').hidden = payload.configured;
+  };
+  socket.onopen = () => {
+    send({event:register,uuid});
+    get('check').disabled = false;
+    get('check').onclick = () => {
+      clearTimeout(authTimer);
+      authTimer = setTimeout(noReply, 4000);
+      send({event:'sendToPlugin',action:action.action,context:uuid,payload:{type:'authStatus'}});
+    };
+    get('check').click();
+    get('discover').disabled = false;
+    get('discover').onclick = () => {
+      get('discover').disabled = true;
+      get('notice').textContent = 'Looking for devices on this network…';
+      get('results').replaceChildren();
+      timeout = setTimeout(noReply, 15000);
+      send({event:'sendToPlugin',action:action.action,context:uuid,payload:{type:'discover'}});
+    };
+    get('actions').disabled = false;
+    const icons = 'google home bulb lamp strip plug power speaker tv fan thermostat blinds vacuum moon sun music'.split(' ');
+    const selected = icons.includes(settings.icon) ? settings.icon : 'google';
+    for (const id of icons) {
+      const label = document.createElement('label');
+      label.title = id === 'tv' ? 'TV' : id[0].toUpperCase() + id.slice(1);
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'icon';
+      input.value = id;
+      input.checked = id === selected;
+      input.setAttribute('aria-label', label.title);
+      const span = document.createElement('span');
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = 'icons/' + id + '.svg';
+      img.width = img.height = 24;
+      span.append(img);
+      label.append(input, span);
+      get('icons').append(label);
+      if (input.checked) get('iconName').textContent = label.title;
+      input.onchange = () => {
+        get('iconName').textContent = label.title;
+        save('icon', id);
+      };
+    }
+    get('art').disabled = false;
+    for (const radio of document.querySelectorAll('input[name=mode]')) {
+      if (radio.value === settings.mode) radio.checked = true;
+      radio.onchange = () => save('mode', radio.value);
+    }
+    for (const field of document.querySelectorAll('.fields input')) {
+      field.disabled = false;
+      field.value = settings[field.id] ?? '';
+      field.oninput = () => save(field.id, field.value);
+    }
+    refresh();
+  };
+}
+</script>
+</html>
